@@ -1,0 +1,76 @@
+---
+- name: Base setup for all hosts
+  hosts: all
+  become: yes
+  tasks:
+    - name: Install tools
+      apt:
+        name:
+          - vim
+          - traceroute
+          - tcpdump
+          - net-tools
+        state: present
+        update_cache: true
+
+- name: Setup VLAN on testClient1 and testServer1
+  hosts: testClient1,testServer1
+  become: yes
+  tasks:
+    - name: Deploy netplan VLAN config
+      template:
+        src: templates/vlan.yaml.j2
+        dest: /etc/netplan/99-vlan.yaml
+        owner: root
+        group: root
+        mode: '0600'
+
+    - name: Apply netplan
+      command: netplan apply
+
+- name: Setup VLAN on testClient2 and testServer2
+  hosts: testClient2,testServer2
+  become: yes
+  tasks:
+    - name: Deploy netplan VLAN config
+      template:
+        src: templates/vlan.yaml.j2
+        dest: /etc/netplan/99-vlan.yaml
+        owner: root
+        group: root
+        mode: '0600'
+
+    - name: Apply netplan
+      command: netplan apply
+
+- name: Setup Bonding (LACP) on inetRouter and centralRouter
+  hosts: inetRouter,centralRouter
+  become: yes
+  tasks:
+    - name: Deploy netplan Bond config
+      template:
+        src: templates/bond.yaml.j2
+        dest: /etc/netplan/99-bond.yaml
+        owner: root
+        group: root
+        mode: '0600'
+
+    - name: Apply netplan (async, do not wait)
+      command: netplan apply
+      async: 60
+      poll: 0
+
+    - name: Wait for SSH to come back
+      wait_for_connection:
+        delay: 10
+        timeout: 120
+
+    - name: Show bond status
+      command: cat /proc/net/bonding/bond0
+      register: bond_status
+      changed_when: false
+      failed_when: false
+
+    - name: Print bond status
+      debug:
+        var: bond_status.stdout_lines

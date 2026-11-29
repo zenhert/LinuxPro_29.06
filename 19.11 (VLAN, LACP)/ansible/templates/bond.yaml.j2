@@ -1,0 +1,13 @@
+network:
+  version: 2
+  ethernets:
+    eth1: {}
+    eth2: {}
+  bonds:
+    bond0:
+      interfaces: [eth1, eth2]
+      addresses: [{{ bond_ip }}/30]
+      parameters:
+        mode: active-backup
+        mii-monitor-interval: 100
+        fail-over-mac-policy: active
