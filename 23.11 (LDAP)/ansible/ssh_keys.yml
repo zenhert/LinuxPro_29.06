@@ -1,0 +1,71 @@
+---
+- name: Create user and setup SSH key authentication
+  hosts: ipaserver
+  become: yes
+  vars:
+    ipa_admin_password: "otus2022"
+    otus_user_password: "OtusPass123"
+
+  tasks:
+    - name: Ensure user otus-user exists
+      ipa_user:
+        name: otus-user
+        first: Otus
+        last: User
+        password: "{{ otus_user_password }}"
+        ipaadmin_password: "{{ ipa_admin_password }}"
+        state: present
+
+    - name: Generate SSH key for otus-user on server (temporary)
+      openssh_keypair:
+        path: /tmp/otus-user_id_rsa
+        type: rsa
+        size: 2048
+        force: yes
+
+    - name: Read public key
+      slurp:
+        src: /tmp/otus-user_id_rsa.pub
+      register: otus_pubkey
+
+    - name: Create ID View for SSH keys
+      ipaidview:
+        name: ssh_key_view
+        ipaadmin_password: "{{ ipa_admin_password }}"
+        state: present
+
+    - name: Apply SSH key to otus-user in ID View
+      ipaidoverrideuser:
+        ipaadmin_password: "{{ ipa_admin_password }}"
+        idview: ssh_key_view
+        anchor: otus-user
+        sshpubkey:
+          - "{{ otus_pubkey.content | b64decode }}"
+        state: present
+
+    - name: Apply ID View to clients
+      ipaidview:
+        ipaadmin_password: "{{ ipa_admin_password }}"
+        name: ssh_key_view
+        host:
+          - client1.otus.lan
+          - client2.otus.lan
+        action: member
+
+  post_tasks:
+    - name: Configure sshd to use SSSD for authorized keys
+      copy:
+        dest: /etc/ssh/sshd_config.d/99-ipa-ssh-keys.conf
+        content: |
+          PubkeyAuthentication yes
+          AuthorizedKeysCommand /usr/bin/sss_ssh_authorizedkeys
+          AuthorizedKeysCommandUser nobody
+      delegate_to: "{{ item }}"
+      loop: "{{ groups['ipaclients'] }}"
+
+    - name: Restart sshd on clients
+      service:
+        name: sshd
+        state: restarted
+      delegate_to: "{{ item }}"
+      loop: "{{ groups['ipaclients'] }}"

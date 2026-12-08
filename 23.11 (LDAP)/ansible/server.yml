@@ -1,0 +1,100 @@
+---
+- name: Install and configure FreeIPA Server
+  hosts: ipaserver
+  become: yes
+  vars:
+    ipa_domain: "otus.lan"
+    ipa_realm: "OTUS.LAN"
+    ipa_ds_password: "DirManagerPass123"
+    ipa_admin_password: "otus2022"
+    ipa_forwarder: "10.0.2.3"
+
+  tasks:
+    - name: Disable SELinux
+      ansible.posix.selinux:
+        state: disabled
+      notify: reboot required
+
+    - name: Set timezone
+      community.general.timezone:
+        name: Europe/Moscow
+
+    - name: Deploy /etc/hosts with IPA server entry
+      template:
+        src: templates/hosts.j2
+        dest: /etc/hosts
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Install FreeIPA server packages
+      dnf:
+        name:
+          - freeipa-server
+          - ipa-server-dns
+        state: present
+        update_cache: true
+
+    - name: Install firewalld and python3-firewall
+      dnf:
+        name:
+          - firewalld
+          - python3-firewall
+        state: present
+
+    - name: Ensure firewalld is running and enabled
+      systemd:
+        name: firewalld
+        state: started
+        enabled: yes
+
+    - name: Wait for firewalld to be ready
+      pause:
+        seconds: 3
+
+    - name: Open firewall ports for FreeIPA
+      ansible.posix.firewalld:
+        service: "{{ item }}"
+        permanent: yes
+        state: enabled
+        immediate: yes
+      loop:
+        - freeipa-4
+        - dns
+
+    - name: Run ipa-server-install (unattended)
+      command: >
+        ipa-server-install -U
+        --hostname=ipa.otus.lan
+        --realm={{ ipa_realm }}
+        --domain={{ ipa_domain }}
+        --ds-password={{ ipa_ds_password }}
+        --admin-password={{ ipa_admin_password }}
+        --setup-dns
+        --forwarder={{ ipa_forwarder }}
+        --mkhomedir
+      args:
+        creates: /etc/ipa/default.conf
+
+    - name: Force-reset admin password to ensure consistency
+      ansible.builtin.command:
+        cmd: kadmin.local -q "cpw admin -pw {{ ipa_admin_password }}"
+      register: kadmin_result
+      changed_when: false
+      failed_when: kadmin_result.rc != 0
+      no_log: true
+
+    - name: Create user otus-user
+      freeipa.ansible_freeipa.ipauser:
+        name: otus-user
+        first: Otus
+        last: User
+        password: "OtusPass123"
+        ipaadmin_password: "{{ ipa_admin_password }}"
+        ipaadmin_principal: admin
+        state: present
+
+  handlers:
+    - name: reboot required
+      ansible.builtin.reboot:
+        reboot_timeout: 300

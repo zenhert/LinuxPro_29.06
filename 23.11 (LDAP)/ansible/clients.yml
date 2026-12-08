@@ -1,0 +1,42 @@
+---
+- name: Configure IPA Clients
+  hosts: ipaclients
+  become: yes
+  collections:
+    - freeipa.ansible_freeipa
+  vars:
+    ipaadmin_principal: admin
+    ipaadmin_password: "otus2022"
+    ipaclient_domain: "otus.lan"
+    ipaclient_realm: "OTUS.LAN"
+    ipaclient_servers: ["ipa.otus.lan"]
+    ipaclient_dns_servers: ["192.168.57.10"]
+    ipaclient_mkhomedir: true
+    ipaclient_no_ntp: true
+    ipaclient_use_otp: false
+
+  tasks:
+    - name: Ensure ansible-freeipa is installed
+      dnf:
+        name: ansible-freeipa
+        state: present
+
+    - name: Disable SELinux
+      ansible.posix.selinux:
+        state: disabled
+
+    - name: Set timezone
+      community.general.timezone:
+        name: Europe/Moscow
+
+    - name: Deploy /etc/hosts
+      template:
+        src: templates/hosts.j2
+        dest: /etc/hosts
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Enroll client to IPA domain
+      include_role:
+        name: freeipa.ansible_freeipa.ipaclient

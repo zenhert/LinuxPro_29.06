@@ -1,0 +1,16 @@
+---
+- name: Create FreeIPA User
+  hosts: ipaserver
+  become: yes
+  collections:
+    - freeipa.ansible_freeipa
+  tasks:
+    - name: Create user otus-user
+      freeipa.ansible_freeipa.ipauser:
+        name: otus-user
+        first: Otus
+        last: User
+        password: "OtusPass123"
+        ipaadmin_password: "otus2022"
+        ipaadmin_principal: admin
+        state: present

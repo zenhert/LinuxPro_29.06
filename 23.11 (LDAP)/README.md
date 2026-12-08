@@ -5,8 +5,6 @@
 - **Задание:** 
   - Установить FreeIPA;
   - Написать Ansible-playbook для конфигурации клиента;
-  - *Настроить аутентификацию по SSH-ключам;
-  - **Firewall должен быть включен на сервере и на клиенте.
 
 ---
 
@@ -26,8 +24,6 @@ freeipa-lab:
     - hosts
     - server.yml
     - clients.yml
-    - ssh_keys.yml
-    - create_user.yml
     - templates:
       - hosts.j2
   - README.md
@@ -100,8 +96,9 @@ zenhert@linpro:~/freeipa-lab$ cat ansible/server.yml
   vars:
     ipa_domain: "otus.lan"
     ipa_realm: "OTUS.LAN"
-    ipa_ds_password: "DirManagerPass123"   # Пароль Directory Manager (мин. 8 символов)
-    ipa_admin_password: "otus2022"         # Пароль IPA admin (мин. 8 символов)
+    ipa_ds_password: "DirManagerPass123"
+    ipa_admin_password: "otus2022"
+    ipa_forwarder: "10.0.2.3"
 
   tasks:
     - name: Disable SELinux
@@ -142,6 +139,10 @@ zenhert@linpro:~/freeipa-lab$ cat ansible/server.yml
         state: started
         enabled: yes
 
+    - name: Wait for firewalld to be ready
+      pause:
+        seconds: 3
+
     - name: Open firewall ports for FreeIPA
       ansible.posix.firewalld:
         service: "{{ item }}"
@@ -161,10 +162,28 @@ zenhert@linpro:~/freeipa-lab$ cat ansible/server.yml
         --ds-password={{ ipa_ds_password }}
         --admin-password={{ ipa_admin_password }}
         --setup-dns
-        --no-forwarders
+        --forwarder={{ ipa_forwarder }}
         --mkhomedir
       args:
         creates: /etc/ipa/default.conf
+
+    - name: Force-reset admin password to ensure consistency
+      ansible.builtin.command:
+        cmd: kadmin.local -q "cpw admin -pw {{ ipa_admin_password }}"
+      register: kadmin_result
+      changed_when: false
+      failed_when: kadmin_result.rc != 0
+      no_log: true
+
+    - name: Create user otus-user
+      freeipa.ansible_freeipa.ipauser:
+        name: otus-user
+        first: Otus
+        last: User
+        password: "OtusPass123"
+        ipaadmin_password: "{{ ipa_admin_password }}"
+        ipaadmin_principal: admin
+        state: present
 
   handlers:
     - name: reboot required
@@ -185,13 +204,13 @@ zenhert@linpro:~/freeipa-lab$ cat ansible/clients.yml
   vars:
     ipaadmin_principal: admin
     ipaadmin_password: "otus2022"
-
     ipaclient_domain: "otus.lan"
     ipaclient_realm: "OTUS.LAN"
     ipaclient_servers: ["ipa.otus.lan"]
     ipaclient_dns_servers: ["192.168.57.10"]
     ipaclient_mkhomedir: true
     ipaclient_no_ntp: true
+    ipaclient_use_otp: false
 
   tasks:
     - name: Ensure ansible-freeipa is installed
@@ -215,146 +234,9 @@ zenhert@linpro:~/freeipa-lab$ cat ansible/clients.yml
         group: root
         mode: '0644'
 
-    - name: Tell NetworkManager not to manage /etc/resolv.conf
-      ansible.builtin.lineinfile:
-        path: /etc/NetworkManager/NetworkManager.conf
-        insertafter: '^\[main\]'
-        line: 'dns=none'
-      notify: restart NetworkManager
-
-    - name: Write /etc/resolv.conf pointing to FreeIPA
-      ansible.builtin.copy:
-        content: |
-          search otus.lan
-          nameserver 192.168.57.10
-        dest: /etc/resolv.conf
-        owner: root
-        group: root
-        mode: '0644'
-
-    - name: Flush handlers (restart NetworkManager now)
-      ansible.builtin.meta: flush_handlers
-
-    - name: Verify DNS resolution works
-      ansible.builtin.command: getent hosts ipa.otus.lan
-      register: dns_check
-      changed_when: false
-      failed_when: "'192.168.57.10' not in dns_check.stdout"
-
     - name: Enroll client to IPA domain
       include_role:
         name: freeipa.ansible_freeipa.ipaclient
-
-  handlers:
-    - name: restart NetworkManager
-      ansible.builtin.systemd:
-        name: NetworkManager
-        state: restarted
-```
-
-Создание `ansible/ssh_keys.yml`:
-```
-zenhert@linpro:~/freeipa-lab$ nano ansible/ssh_keys.yml
-zenhert@linpro:~/freeipa-lab$ cat ansible/ssh_keys.yml
----
-- name: Create user and setup SSH key authentication
-  hosts: ipaserver
-  become: yes
-  vars:
-    ipa_admin_password: "otus2022"
-    otus_user_password: "OtusPass123"
-
-  tasks:
-    - name: Ensure user otus-user exists
-      ipa_user:
-        name: otus-user
-        first: Otus
-        last: User
-        password: "{{ otus_user_password }}"
-        ipaadmin_password: "{{ ipa_admin_password }}"
-        state: present
-
-    - name: Generate SSH key for otus-user on server (temporary)
-      openssh_keypair:
-        path: /tmp/otus-user_id_rsa
-        type: rsa
-        size: 2048
-        force: yes
-
-    - name: Read public key
-      slurp:
-        src: /tmp/otus-user_id_rsa.pub
-      register: otus_pubkey
-
-    - name: Create ID View for SSH keys
-      ipaidview:
-        name: ssh_key_view
-        ipaadmin_password: "{{ ipa_admin_password }}"
-        state: present
-
-    - name: Apply SSH key to otus-user in ID View
-      ipaidoverrideuser:
-        ipaadmin_password: "{{ ipa_admin_password }}"
-        idview: ssh_key_view
-        anchor: otus-user
-        sshpubkey:
-          - "{{ otus_pubkey.content | b64decode }}"
-        state: present
-
-    - name: Apply ID View to clients
-      ipaidview:
-        ipaadmin_password: "{{ ipa_admin_password }}"
-        name: ssh_key_view
-        host:
-          - client1.otus.lan
-          - client2.otus.lan
-        action: member
-
-  post_tasks:
-    - name: Configure sshd to use SSSD for authorized keys
-      copy:
-        dest: /etc/ssh/sshd_config.d/99-ipa-ssh-keys.conf
-        content: |
-          PubkeyAuthentication yes
-          AuthorizedKeysCommand /usr/bin/sss_ssh_authorizedkeys
-          AuthorizedKeysCommandUser nobody
-      delegate_to: "{{ item }}"
-      loop: "{{ groups['ipaclients'] }}"
-
-    - name: Restart sshd on clients
-      service:
-        name: sshd
-        state: restarted
-      delegate_to: "{{ item }}"
-      loop: "{{ groups['ipaclients'] }}"
-```
-
-Создание `ansible/create_user.yml`:
-```
-zenhert@linpro:~/freeipa-lab$ nano ansible/create_user.yml
-zenhert@linpro:~/freeipa-lab$ cat ansible/create_user.yml
----
-- name: Create FreeIPA User
-  hosts: ipaserver
-  become: yes
-  tasks:
-    - name: Install python3-pexpect (needed for expect module)
-      dnf:
-        name: python3-pexpect
-        state: present
-
-    - name: Kinit as admin
-      command: kinit -kt /root/admin.keytab admin
-      changed_when: false
-
-    - name: Create user otus-user
-      ansible.builtin.expect:
-        command: ipa user-add otus-user --first=Otus --last=User --password
-        responses:
-          "Password:": "OtusPass123"
-          "Enter Password again to verify:": "OtusPass123"
-      register: user_add
-      changed_when: "'Added user' in user_add.stdout"
 ```
 
 Создание шаблонов:
@@ -400,37 +282,26 @@ Valid starting       Expires              Service principal
 12/04/2026 20:15:20  12/05/2026 19:33:42  krbtgt/OTUS.LAN@OTUS.LAN
 ```
 
-Создание тестового пользователя:
-```
-zenhert@linpro:~/freeipa-lab$ ansible-playbook ansible/create_user.yml
-PLAY RECAP ******************************************************************************************************************************************************************************************
-ipa.otus.lan               : ok=4    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0
-zenhert@linpro:~/freeipa-lab$ vagrant ssh ipa.otus.lan -c "sudo kinit -kt /root/admin.keytab admin && sudo ipa user-find otus-user"
---------------
-1 user matched
---------------
-  User login: otus-user
-  First name: Otus
-  Last name: User
-  Home directory: /home/otus-user
-  Login shell: /bin/sh
-  Principal name: otus-user@OTUS.LAN
-  Principal alias: otus-user@OTUS.LAN
-  Email address: otus-user@otus.lan
-  UID: 994800003
-  GID: 994800003
-  Account disabled: False
-----------------------------
-Number of entries returned 1
-----------------------------
-```
-
 Подключение клиентов:
 ```
-
+zenhert@linpro:~/freeipa-lab$ ansible-playbook ansible/clients.yml
+PLAY RECAP ******************************************************************************************************************************************************************************************
+client1.otus.lan           : ok=29   changed=17   unreachable=0    failed=0    skipped=28   rescued=0    ignored=0
+client2.otus.lan           : ok=29   changed=17   unreachable=0    failed=0    skipped=28   rescued=0    ignored=0
 ```
 
-Настройка SSH-ключей:
+Проверка клиента:
+```
+zenhert@linpro:~/freeipa-lab$ vagrant ssh client1.otus.lan
+Last login: Tue Dec  8 22:00:54 2026 from 192.168.57.1
+[vagrant@client1 ~]$ kinit otus-user
+Password for otus-user@OTUS.LAN:
+[vagrant@client1 ~]$ klist
+Ticket cache: KCM:1000
+Default principal: otus-user@OTUS.LAN
+
+Valid starting       Expires              Service principal
+12/08/2026 22:02:02  12/09/2026 22:01:21  krbtgt/OTUS.LAN@OTUS.LAN
 ```
 
-```
+На `client1` успешно получен билет для пользователя otus-user, созданного на сервере FreeIPA. Это подтверждает, что LDAP-аутентификация и интеграция Kerberos работают корректно: пользователь, заведенный централизованно на сервере, может аутентифицироваться на клиенте.
