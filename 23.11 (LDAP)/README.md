@@ -286,22 +286,33 @@ Valid starting       Expires              Service principal
 ```
 zenhert@linpro:~/freeipa-lab$ ansible-playbook ansible/clients.yml
 PLAY RECAP ******************************************************************************************************************************************************************************************
-client1.otus.lan           : ok=29   changed=17   unreachable=0    failed=0    skipped=28   rescued=0    ignored=0
-client2.otus.lan           : ok=29   changed=17   unreachable=0    failed=0    skipped=28   rescued=0    ignored=0
+ipa.otus.lan               : ok=4    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0
+zenhert@linpro:~/freeipa-lab$ vagrant ssh ipa.otus.lan -c "sudo kinit -kt /root/admin.keytab admin && sudo ipa user-find otus-user"
+--------------
+1 user matched
+--------------
+  User login: otus-user
+  First name: Otus
+  Last name: User
+  Home directory: /home/otus-user
+  Login shell: /bin/sh
+  Principal name: otus-user@OTUS.LAN
+  Principal alias: otus-user@OTUS.LAN
+  Email address: otus-user@otus.lan
+  UID: 994800003
+  GID: 994800003
+  Account disabled: False
+----------------------------
+Number of entries returned 1
+----------------------------
 ```
 
-Проверка клиента:
-```
-zenhert@linpro:~/freeipa-lab$ vagrant ssh client1.otus.lan
-Last login: Tue Dec  8 22:00:54 2026 from 192.168.57.1
-[vagrant@client1 ~]$ kinit otus-user
-Password for otus-user@OTUS.LAN:
-[vagrant@client1 ~]$ klist
-Ticket cache: KCM:1000
-Default principal: otus-user@OTUS.LAN
-
-Valid starting       Expires              Service principal
-12/08/2026 22:02:02  12/09/2026 22:01:21  krbtgt/OTUS.LAN@OTUS.LAN
+Подключение клиентов:
 ```
 
-На `client1` успешно получен билет для пользователя otus-user, созданного на сервере FreeIPA. Это подтверждает, что LDAP-аутентификация и интеграция Kerberos работают корректно: пользователь, заведенный централизованно на сервере, может аутентифицироваться на клиенте.
+```
+
+Настройка SSH-ключей:
+```
+
+```
