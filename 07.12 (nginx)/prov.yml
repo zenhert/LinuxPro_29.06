@@ -1,0 +1,45 @@
+---
+- hosts: DynamicWeb
+  become: yes
+  gather_facts: true
+  tasks:
+    - name: Update apt cache
+      apt:
+        update_cache: yes
+        cache_valid_time: 3600
+
+    - name: Install Docker and Docker Compose
+      apt:
+        name:
+          - docker.io
+          - docker-compose-v2
+        state: present
+
+    - name: Add vagrant user to docker group
+      user:
+        name: vagrant
+        groups: docker
+        append: yes
+
+    - name: Ensure Docker service is running
+      systemd:
+        name: docker
+        state: started
+        enabled: yes
+
+    - name: Copy project directory to VM
+      copy:
+        src: project/
+        dest: /home/vagrant/project/
+        owner: vagrant
+        group: vagrant
+        mode: '0755'
+
+    - name: Reset SSH connection to apply docker group
+      meta: reset_connection
+
+    - name: Run docker compose up
+      shell:
+        cmd: "docker compose up -d --build"
+        chdir: /home/vagrant/project
+      become_user: vagrant
