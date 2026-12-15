@@ -1,0 +1,5 @@
+[master]
+master ansible_host=192.168.56.150 ansible_user=vagrant ansible_ssh_private_key_file=./.vagrant/machines/master/virtualbox/private_key
+
+[slave]
+slave ansible_host=192.168.56.151 ansible_user=vagrant ansible_ssh_private_key_file=./.vagrant/machines/slave/virtualbox/private_key

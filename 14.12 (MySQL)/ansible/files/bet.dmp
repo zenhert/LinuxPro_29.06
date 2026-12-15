@@ -1,0 +1,68 @@
+-- bet.dmp
+CREATE DATABASE IF NOT EXISTS bet;
+USE bet;
+
+DROP TABLE IF EXISTS bookmaker;
+CREATE TABLE bookmaker (
+  id INT NOT NULL AUTO_INCREMENT,
+  bookmaker_name VARCHAR(64) NOT NULL,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT INTO bookmaker (id, bookmaker_name) VALUES
+  (3, 'unibet'), (4, 'betway'), (5, 'bwin'), (6, 'ladbrokes');
+
+DROP TABLE IF EXISTS competition;
+CREATE TABLE competition (
+  id INT NOT NULL AUTO_INCREMENT,
+  name VARCHAR(64) NOT NULL,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT INTO competition (id, name) VALUES (1, 'Premier League'), (2, 'Champions League');
+
+DROP TABLE IF EXISTS market;
+CREATE TABLE market (
+  id INT NOT NULL AUTO_INCREMENT,
+  name VARCHAR(64) NOT NULL,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT INTO market (id, name) VALUES (1, '1X2'), (2, 'Total');
+
+DROP TABLE IF EXISTS odds;
+CREATE TABLE odds (
+  id INT NOT NULL AUTO_INCREMENT,
+  market_id INT NOT NULL,
+  value DECIMAL(6,2) NOT NULL,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT INTO odds (id, market_id, value) VALUES (1, 1, 1.85), (2, 1, 3.40);
+
+DROP TABLE IF EXISTS outcome;
+CREATE TABLE outcome (
+  id INT NOT NULL AUTO_INCREMENT,
+  name VARCHAR(64) NOT NULL,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT INTO outcome (id, name) VALUES (1, 'Home'), (2, 'Draw'), (3, 'Away');
+
+DROP TABLE IF EXISTS events_on_demand;
+CREATE TABLE events_on_demand (
+  id INT NOT NULL AUTO_INCREMENT,
+  name VARCHAR(64) NOT NULL,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT INTO events_on_demand (id, name) VALUES (1, 'Event on demand');
+
+DROP TABLE IF EXISTS v_same_event;
+CREATE TABLE v_same_event (
+  id INT NOT NULL AUTO_INCREMENT,
+  name VARCHAR(64) NOT NULL,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT INTO v_same_event (id, name) VALUES (1, 'Same event');

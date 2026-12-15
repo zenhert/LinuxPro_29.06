@@ -1,0 +1,205 @@
+---
+- name: Prepare MySQL master
+  hosts: master
+  become: yes
+  tasks:
+    - name: Install mysql-server
+      apt:
+        name: mysql-server
+        state: present
+        update_cache: true
+
+    - name: Comment out bind-address in default mysqld.cnf
+      replace:
+        path: /etc/mysql/mysql.conf.d/mysqld.cnf
+        regexp: '^bind-address\s*=.*$'
+        replace: '#bind-address = 127.0.0.1'
+      notify: restart mysql
+
+    - name: Deploy master MySQL config
+      copy:
+        dest: /etc/mysql/mysql.conf.d/zz-replication.cnf
+        content: |
+          [mysqld]
+          server-id=1
+          log_bin=mysql-bin
+          binlog_format=ROW
+          gtid_mode=ON
+          enforce_gtid_consistency=ON
+          bind-address=0.0.0.0
+        mode: '0644'
+      notify: restart mysql
+
+    - name: Flush handlers
+      meta: flush_handlers
+
+    - name: Ensure mysql is running and enabled
+      systemd:
+        name: mysql
+        state: started
+        enabled: yes
+
+    - name: Copy bet dump to master
+      copy:
+        src: files/bet.dmp
+        dest: /tmp/bet.dmp
+        mode: '0644'
+
+    - name: Check if bet database exists
+      command: mysql -N -e "SHOW DATABASES LIKE 'bet'"
+      register: bet_db_exists
+      changed_when: false
+
+    - name: Import bet dump
+      shell: mysql < /tmp/bet.dmp
+      when: bet_db_exists.stdout == ""
+
+    - name: Create replication user
+      shell: |
+        mysql -e "CREATE USER IF NOT EXISTS 'repl'@'%' IDENTIFIED WITH mysql_native_password BY '!OtusLinux2018';"
+        mysql -e "GRANT REPLICATION SLAVE ON *.* TO 'repl'@'%';"
+        mysql -e "FLUSH PRIVILEGES;"
+      changed_when: true
+
+    - name: Show master status
+      shell: mysql -e "SHOW MASTER STATUS\G"
+      register: master_status
+      changed_when: false
+
+    - name: Print master status
+      debug:
+        var: master_status.stdout_lines
+
+  handlers:
+    - name: restart mysql
+      systemd:
+        name: mysql
+        state: restarted
+
+
+- name: Prepare MySQL slave
+  hosts: slave
+  become: yes
+  tasks:
+    - name: Install mysql-server
+      apt:
+        name: mysql-server
+        state: present
+        update_cache: true
+
+    - name: Comment out bind-address in default mysqld.cnf
+      replace:
+        path: /etc/mysql/mysql.conf.d/mysqld.cnf
+        regexp: '^bind-address\s*=.*$'
+        replace: '#bind-address = 127.0.0.1'
+      notify: restart mysql
+
+    - name: Deploy slave MySQL config
+      copy:
+        dest: /etc/mysql/mysql.conf.d/zz-replication.cnf
+        content: |
+          [mysqld]
+          server-id=2
+          log_bin=mysql-bin
+          binlog_format=ROW
+          gtid_mode=ON
+          enforce_gtid_consistency=ON
+          bind-address=0.0.0.0
+          relay-log=relay-bin
+          read_only=ON
+          replicate-ignore-table=bet.events_on_demand
+          replicate-ignore-table=bet.v_same_event
+        mode: '0644'
+      notify: restart mysql
+
+    - name: Flush handlers
+      meta: flush_handlers
+
+    - name: Ensure mysql is running and enabled
+      systemd:
+        name: mysql
+        state: started
+        enabled: yes
+
+    - name: Wait for master MySQL to be reachable
+      wait_for:
+        host: 192.168.56.150
+        port: 3306
+        delay: 2
+        timeout: 60
+
+    - name: Configure replication source and filters
+      shell: |
+        mysql -e "STOP REPLICA;" || true
+        mysql -e "RESET REPLICA ALL;" || true
+        mysql -e "CHANGE REPLICATION FILTER REPLICATE_IGNORE_TABLE = (bet.events_on_demand, bet.v_same_event);"
+        mysql -e "CHANGE REPLICATION SOURCE TO SOURCE_HOST='192.168.56.150', SOURCE_PORT=3306, SOURCE_USER='repl', SOURCE_PASSWORD='!OtusLinux2018', SOURCE_AUTO_POSITION=1, GET_SOURCE_PUBLIC_KEY=1;"
+        mysql -e "START REPLICA;"
+      changed_when: true
+
+    - name: Wait for replication to start
+      pause:
+        seconds: 3
+
+    - name: Show replica status
+      shell: mysql -e "SHOW REPLICA STATUS\G"
+      register: slave_status
+      changed_when: false
+
+    - name: Print replica status
+      debug:
+        var: slave_status.stdout_lines
+
+  handlers:
+    - name: restart mysql
+      systemd:
+        name: mysql
+        state: restarted
+
+
+- name: Insert test rows on master
+  hosts: master
+  become: yes
+  tasks:
+    - name: Insert rows (one replicated, one ignored)
+      shell: |
+        mysql -e "USE bet; INSERT IGNORE INTO bookmaker (id, bookmaker_name) VALUES (1, '1xbet');"
+        mysql -e "USE bet; INSERT IGNORE INTO events_on_demand (id, name) VALUES (2, 'ignored event');"
+      changed_when: true
+
+
+- name: Verify replication on slave
+  hosts: slave
+  become: yes
+  tasks:
+    - name: Wait a few seconds for replication
+      pause:
+        seconds: 3
+
+    - name: Show tables on slave
+      shell: mysql -e "SHOW TABLES FROM bet;"
+      register: slave_tables
+      changed_when: false
+
+    - name: Print tables on slave
+      debug:
+        var: slave_tables.stdout_lines
+
+    - name: Show bookmaker rows on slave
+      shell: mysql -e "SELECT * FROM bet.bookmaker;"
+      register: slave_bookmaker
+      changed_when: false
+
+    - name: Print bookmaker rows on slave
+      debug:
+        var: slave_bookmaker.stdout_lines
+
+    - name: Try to select ignored table (must fail)
+      shell: mysql -e "SELECT * FROM bet.events_on_demand;"
+      register: ignored_check
+      failed_when: false
+      changed_when: false
+
+    - name: Print ignored table error
+      debug:
+        var: ignored_check.stderr_lines
